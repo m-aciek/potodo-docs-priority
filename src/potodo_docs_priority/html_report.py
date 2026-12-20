@@ -38,6 +38,7 @@ from .priority import (
     resolve_translation_paths,
 )
 from .spellcheck import SpellcheckReport
+from .spellcheck import warnings_url as spellcheck_warnings_url
 
 if TYPE_CHECKING:
     from polib import POEntry
@@ -349,7 +350,12 @@ def _standard_items(
                     if row.resource in build_resources
                     else None
                 ),
-                spellcheck_url=spellcheck.url if spellcheck is not None else None,
+                spellcheck_url=(
+                    spellcheck_warnings_url(language)
+                    if spellcheck is not None
+                    and spellcheck.data["status"] == "complete"
+                    else None
+                ),
                 spellcheck_status=(
                     spelling_results[row.resource].status
                     + (", findings" if spelling_results[row.resource].entries else "")
@@ -574,7 +580,7 @@ def build_sections(
     sections = []
     if "cpython" in projects:
         spelling = (
-            SpellcheckReport.load(spellcheck_report, language)
+            SpellcheckReport.load(spellcheck_report)
             if spellcheck_report is not None
             else None
         )

@@ -6,12 +6,19 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 import polib
 
-from .priority import normalize_language
-
 EntryKey = tuple[str | None, str, str]
+
+
+def warnings_url(language: str) -> str:
+    """Link to the spelling log published by the translation dashboard."""
+    code = language.replace("_", "-").lower()
+    return (
+        f"https://translations.python.org/warnings-pospell-{quote(code, safe='-')}.txt"
+    )
 
 
 def entry_key(entry: polib.POEntry) -> EntryKey:
@@ -46,28 +53,16 @@ class SpellcheckReport:
     data: dict
 
     @classmethod
-    def load(cls, path: Path, language: str) -> SpellcheckReport:
+    def load(cls, path: Path) -> SpellcheckReport:
         """Treat a missing artifact as unavailable, never as a clean check."""
         if not path.is_file():
             return cls({"status": "unavailable", "catalogs": {}})
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("schema_version") != 1:
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
             raise ValueError(f"Unsupported spellcheck report schema in {path}")
-        if normalize_language(data["language"]) != normalize_language(language):
-            raise ValueError(f"Spellcheck report language does not match {language}")
         if data.get("status") not in {"complete", "error"}:
             raise ValueError(f"Invalid spellcheck report status in {path}")
         return cls(data)
-
-    @property
-    def url(self) -> str | None:
-        """Link only to HTTP(S) reports in generated HTML."""
-        url = self.data.get("run_url")
-        return (
-            url
-            if isinstance(url, str) and url.startswith(("https://", "http://"))
-            else None
-        )
 
     @property
     def notice(self) -> str:
@@ -76,8 +71,11 @@ class SpellcheckReport:
             return (
                 "Spellcheck unavailable or incomplete; spelling readiness is unknown."
             )
+        created_at = self.data.get("created_at", "unknown date")
+        version = self.data.get("docs_version")
+        context = f" (documentation {version})" if version else ""
         return (
-            f"Spellcheck: {self.data['created_at']} (documentation {self.data['docs_version']}). "
+            f"Spellcheck: {created_at}{context}. "
             "Only findings matching the current translation affect completion. "
             "Catalogs marked stale or not checked have unverified spelling readiness. "
             "The check covers prose, excluding literal blocks."
@@ -91,7 +89,10 @@ class SpellcheckReport:
         if record is None:
             return CatalogSpelling()
         current_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-        status = "checked" if current_hash == record.get("checkout_sha256") else "stale"
+        # Earlier reports recorded the checkout checksum separately. Native reports
+        # hash the checked PO, which may be a prepared temporary catalog.
+        checksum = record.get("checkout_sha256", record.get("source_sha256"))
+        status = "checked" if current_hash == checksum else "stale"
         local_entries = {
             entry_key(entry): translation_digest(entry)
             for entry in polib.pofile(str(path)).translated_entries()

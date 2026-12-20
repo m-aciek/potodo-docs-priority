@@ -29,7 +29,7 @@ def test_downloads_public_report_unchanged_without_github_api(tmp_path, monkeypa
 
     monkeypatch.setattr(fetch_spellcheck, "urlopen", urlopen)
     output = tmp_path / "reports/pl.json"
-    assert fetch_spellcheck.download_report("python/python-docs-pl", "3.15", output)
+    assert fetch_spellcheck.download_report(output)
     assert output.read_bytes() == data
     assert calls == [
         ("https://translations.python.org/spellcheck-pl.json", {"timeout": 60})
@@ -42,9 +42,6 @@ def test_downloads_public_report_unchanged_without_github_api(tmp_path, monkeypa
         None,
         report(status="error"),
         report(schema_version=2),
-        report(repository="other/repository"),
-        report(language="fr"),
-        report(docs_version="3.14"),
     ],
 )
 def test_unavailable_or_incompatible_reports_remove_previous_file(
@@ -57,7 +54,7 @@ def test_unavailable_or_incompatible_reports_remove_previous_file(
     )
     output = tmp_path / "pl.json"
     output.write_text("old report")
-    assert not fetch_spellcheck.download_report("python/python-docs-pl", "3.15", output)
+    assert not fetch_spellcheck.download_report(output)
     assert not output.exists()
 
 
@@ -69,10 +66,25 @@ def test_only_missing_public_report_is_unavailable(tmp_path, monkeypatch, status
     monkeypatch.setattr(fetch_spellcheck, "urlopen", fail)
     output = tmp_path / "pl.json"
     if status == 404:
-        assert not fetch_spellcheck.download_report(
-            "python/python-docs-pl", "3.15", output
-        )
+        assert not fetch_spellcheck.download_report(output)
     else:
         with pytest.raises(HTTPError):
-            fetch_spellcheck.download_report("python/python-docs-pl", "3.15", output)
+            fetch_spellcheck.download_report(output)
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        report(repository="other/repository", language="fr", docs_version="3.14"),
+        {"schema_version": 1, "status": "complete", "catalogs": {}},
+    ],
+)
+def test_report_metadata_does_not_exclude_findings(tmp_path, monkeypatch, data):
+    encoded = json.dumps(data).encode()
+    monkeypatch.setattr(
+        fetch_spellcheck, "urlopen", lambda *a, **kw: io.BytesIO(encoded)
+    )
+    output = tmp_path / "pl.json"
+    assert fetch_spellcheck.download_report(output)
+    assert output.read_bytes() == encoded
