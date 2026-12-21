@@ -782,7 +782,7 @@ def render_html(
         )
         spelling_link = ""
         if item.spellcheck_status is not None:
-            label = html.escape(f"spellcheck: {item.spellcheck_status}")
+            label = "spellcheck"
             spelling_link = (
                 f' <a class="spellcheck-link" '
                 f'href="{html.escape(item.spellcheck_url, quote=True)}">{label}</a>'
