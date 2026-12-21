@@ -25,7 +25,9 @@ class LintResult:
 
 
 def check_catalog(
-    path: Path, *, build_messages: frozenset[str] = frozenset()
+    path: Path,
+    *,
+    build_messages: frozenset[str] = frozenset(),
 ) -> LintResult:
     """Lint a local catalog and count affected translated source words once.
 
@@ -56,8 +58,9 @@ def check_catalog(
     for entry in catalog.translated_entries():
         start = max(next_line, entry.linenum)
         next_line = start + len(entry.msgstr.splitlines())
-        if entry.msgid in build_messages or any(
-            start <= line < next_line for line in lines
+        if (
+            entry.msgid in build_messages
+            or any(start <= line < next_line for line in lines)
         ):
             words += len(entry.msgid.split())
     return LintResult(words, tuple(message for _, message in sorted(warnings)))

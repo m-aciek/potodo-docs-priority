@@ -112,10 +112,13 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Build the site
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           potodo-docs-priority-pages \
             --devguide sources/devguide \
             --sources sources \
+            --spellcheck \
             --output _site
 
       - name: Upload Pages artifact

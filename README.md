@@ -135,6 +135,20 @@ appears next to the other resource links.
 A missing report (HTTP 404) contributes no build diagnostics; other download
 failures stop the build.
 
+CPython reports can read Pospell job logs directly from the dashboard's
+[build details](https://translations.python.org/build-details.html). Authenticate
+`gh` before enabling spellcheck:
+
+```sh
+potodo-docs-priority-html --language pl --output priorities/pl --spellcheck
+```
+
+Each reported word reduces readiness for its PO resource by one word. Logs are
+read into memory and linked from the affected resources. Log coverage and
+freshness are unknown. The Pages workflow enables spellcheck for Polish and
+Spanish using its GitHub token. `potodo-docs-priority-pages --spellcheck` does
+the same when building locally.
+
 The output directory uses the CPython report as `index.html` and creates
 `packaging.html` and `sphinx.html` for the other selected projects. If CPython
 is excluded with `--projects`, `index.html` instead links the selected project
