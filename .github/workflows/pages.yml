@@ -111,21 +111,14 @@ jobs:
             stats/packaging.python.org_*
           sparse-checkout-cone-mode: false
 
-      - name: Download spellcheck logs
+      - name: Build the site
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python -m potodo_docs_priority.fetch_spellcheck \
-            --language pl --output sources/spellcheck/pl.txt
-          python -m potodo_docs_priority.fetch_spellcheck \
-            --language es --output sources/spellcheck/es.txt
-
-      - name: Build the site
         run: |
           potodo-docs-priority-pages \
             --devguide sources/devguide \
             --sources sources \
-            --spellcheck-reports sources/spellcheck \
+            --spellcheck \
             --output _site
 
       - name: Upload Pages artifact

@@ -132,27 +132,19 @@ appears next to the other resource links.
 A missing report (HTTP 404) contributes no build diagnostics; other download
 failures stop the build.
 
-CPython reports can consume Pospell's text output. The downloader reads the job
-link from the dashboard's [build details](https://translations.python.org/build-details.html)
-and downloads its log with the GitHub CLI. Authenticate `gh` before downloading:
+CPython reports can read Pospell job logs directly from the dashboard's
+[build details](https://translations.python.org/build-details.html). Authenticate
+`gh` before enabling spellcheck:
 
 ```sh
-python -m potodo_docs_priority.fetch_spellcheck \
-  --language pl --output spellcheck/pl.txt
-potodo-docs-priority-html --language pl --output priorities/pl \
-  --spellcheck-report spellcheck/pl.txt
+potodo-docs-priority-html --language pl --output priorities/pl --spellcheck
 ```
 
-The parser accepts `path.po:line:word` and the Spanish workflow's temporary
-paths followed by `/tmp/tmp…  ==  path.po` mappings. It matches the reported
-line and word against the current translation. For Spanish it also recreates
-the temporary PO layout used by the workflow. A match can reduce completion;
-unmatched findings are ignored. Logs cannot establish full catalog coverage or
-freshness, so unreported catalogs remain marked as not checked. Spelling,
-sphinx-lint, and Sphinx findings count each affected source entry once.
-
-`potodo-docs-priority-pages --spellcheck-reports DIR` reads `DIR/pl.txt` and
-`DIR/es.txt`. The Pages workflow downloads both logs using its GitHub token.
+Each reported word reduces readiness for its PO resource by one word. Logs are
+read into memory and linked from the affected resources. Log coverage and
+freshness are unknown. The Pages workflow enables spellcheck for Polish and
+Spanish using its GitHub token. `potodo-docs-priority-pages --spellcheck` does
+the same when building locally.
 
 The output directory uses the CPython report as `index.html` and creates
 `packaging.html` and `sphinx.html` for the other selected projects. If CPython

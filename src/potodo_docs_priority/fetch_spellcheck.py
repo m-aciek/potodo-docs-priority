@@ -1,12 +1,13 @@
-"""Download the spellcheck job log linked by the translation dashboard."""
+"""Read spellcheck job logs linked by the translation dashboard."""
 
-import argparse
 import logging
 import re
 import subprocess
+from functools import cache
 from html import unescape
-from pathlib import Path
 from urllib.request import urlopen
+
+from .spellcheck import SpellcheckReport, parse_log
 
 JOB_URL = re.compile(
     r"https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/\d+/job/(\d+)"
@@ -14,7 +15,7 @@ JOB_URL = re.compile(
 
 
 def spellcheck_log_url(page: str, language: str) -> str | None:
-    """Find the language's pospell job in the dashboard's build details."""
+    """Find the language's Pospell job in the dashboard's build details."""
     for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.DOTALL | re.IGNORECASE):
         if not re.search(
             rf'<td\b[^>]*data-label="language"[^>]*>\s*[^<]*\({re.escape(language)}\)\s*</td>',
@@ -28,31 +29,23 @@ def spellcheck_log_url(page: str, language: str) -> str | None:
     return None
 
 
-def download_report(output: Path, language: str = "pl") -> bool:
-    """Save the job's text log with its dashboard link on the first line."""
-    output.unlink(missing_ok=True)
+@cache
+def dashboard_details() -> str:
+    """Fetch the dashboard once for all languages in this build."""
     with urlopen(
         "https://translations.python.org/build-details.html", timeout=60
     ) as response:
-        url = spellcheck_log_url(response.read().decode("utf-8"), language)
+        return response.read().decode("utf-8")
+
+
+@cache
+def fetch_report(language: str) -> SpellcheckReport:
+    """Read the job log directly into memory for the requested language."""
+    url = spellcheck_log_url(dashboard_details(), language)
     if not url or not (job := JOB_URL.fullmatch(url)):
         logging.warning("No spellcheck job link available for %s", language)
-        return False
+        return SpellcheckReport({}, available=False)
     log = subprocess.check_output(
         ["gh", "api", f"repos/{job[1]}/actions/jobs/{job[2]}/logs"]
-    )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(f"# {url}\n".encode() + log)
-    return True
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--language", default="pl")
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    download_report(args.output, args.language)
-
-
-if __name__ == "__main__":
-    main()
+    ).decode("utf-8-sig", errors="replace")
+    return SpellcheckReport(parse_log(log), url)

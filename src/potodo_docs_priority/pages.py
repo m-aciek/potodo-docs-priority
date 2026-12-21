@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Sequence
 from urllib.request import urlopen
 
+from .fetch_spellcheck import fetch_report
 from .html_cli import write_pages
 from .html_report import HtmlSection, build_sections
 from .languages import Language, get_languages, locale_directory
@@ -71,7 +72,7 @@ def language_sections(
     *,
     snapshots: int = 30,
     docs_version: str = "3",
-    spellcheck_reports: Path | None = None,
+    spellcheck: bool = False,
 ) -> tuple[HtmlSection, ...]:
     """Build only projects with PO catalogs for this language."""
     catalogs: dict[str, Path] = {}
@@ -100,11 +101,9 @@ def language_sections(
                 snapshots=snapshots,
                 docs_version=docs_version,
                 cpython_transifex=language.transifex,
-                spellcheck_report=(
-                    spellcheck_reports / f"{language.code}.txt"
-                    if project == "cpython"
-                    and language.code in {"pl", "es"}
-                    and spellcheck_reports is not None
+                spellcheck=(
+                    fetch_report(language.code)
+                    if spellcheck and project == "cpython" and language.code in {"pl", "es"}
                     else None
                 ),
             )
@@ -173,7 +172,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sources", type=Path, default=Path("sources"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--spellcheck-reports", type=Path, help="directory containing language log files"
+        "--spellcheck", action="store_true", help="Read CPython Pospell job logs"
     )
     parser.add_argument(
         "--languages", nargs="+", help="optional subset of devguide codes"
@@ -210,7 +209,7 @@ def main() -> None:
             language,
             args.sources,
             translations,
-            spellcheck_reports=args.spellcheck_reports,
+            spellcheck=args.spellcheck,
         )
         title = f"{language.name} ({language.code}) – {args.title}"
         for path in write_pages(

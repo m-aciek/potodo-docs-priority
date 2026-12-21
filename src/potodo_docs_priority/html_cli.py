@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 from typing import Sequence
 
+from .fetch_spellcheck import fetch_report
 from .html_report import (
     HtmlSection,
     build_sections,
@@ -37,7 +38,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--stats-snapshots", type=positive_int, default=30)
     parser.add_argument("--docs-version", default="3")
     parser.add_argument(
-        "--spellcheck-report", type=Path, help="CPython Pospell text log"
+        "--spellcheck", action="store_true", help="Read CPython Pospell job logs"
     )
     parser.add_argument(
         "--plausible-stats", type=Path, default=Path("../plausible-stats")
@@ -109,7 +110,11 @@ def main() -> None:
         snapshots=args.stats_snapshots,
         docs_version=args.docs_version,
         limit=args.limit,
-        spellcheck_report=args.spellcheck_report,
+        spellcheck=(
+            fetch_report(args.language)
+            if args.spellcheck and "cpython" in args.projects
+            else None
+        ),
     )
     for path in write_pages(args.output, sections, args.title):
         print(path)

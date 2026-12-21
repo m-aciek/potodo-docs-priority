@@ -253,7 +253,6 @@ def _standard_items(
         project, stats, language, snapshots, docs_version
     )
     lint_results = {}
-    spelling_results = {}
     build_resources = set()
     source_root = resolve_source_root(project, source)
     if project_name == "cpython":
@@ -266,18 +265,8 @@ def _standard_items(
                 build_messages = catalog_messages(
                     po_file.path, source_root, documents, build_diagnostics
                 )
-                if spellcheck is not None:
-                    spelling_results[resource] = spellcheck.catalog(
-                        po_file.path, resource
-                    )
                 lint_results[resource] = check_catalog(
-                    po_file.path,
-                    build_messages=build_messages,
-                    spelling_entries=(
-                        spelling_results[resource].entries
-                        if spellcheck is not None
-                        else frozenset()
-                    ),
+                    po_file.path, build_messages=build_messages
                 )
                 if build_messages or any(
                     document in build_diagnostics for document in documents
@@ -294,6 +283,7 @@ def _standard_items(
         show_finished=False,
         lint_words={
             resource: result.incomplete_words
+            + (spellcheck.words.get(resource, 0) if spellcheck else 0)
             for resource, result in lint_results.items()
         },
     )
@@ -351,13 +341,13 @@ def _standard_items(
                 ),
                 spellcheck_url=(
                     spellcheck.url
-                    if spellcheck is not None and spellcheck.available
+                    if spellcheck is not None and spellcheck.words.get(row.resource)
                     else None
                 ),
                 spellcheck_status=(
-                    spelling_results[row.resource].status
-                    + (", findings" if spelling_results[row.resource].entries else "")
-                    if row.resource in spelling_results
+                    f"{spellcheck.words[row.resource]} "
+                    f"{'word' if spellcheck.words[row.resource] == 1 else 'words'}"
+                    if spellcheck is not None and row.resource in spellcheck.words
                     else None
                 ),
             )
@@ -572,16 +562,11 @@ def build_sections(
     docs_version: str,
     limit: int | None = None,
     cpython_transifex: bool | None = None,
-    spellcheck_report: Path | None = None,
+    spellcheck: SpellcheckReport | None = None,
 ) -> tuple[HtmlSection, ...]:
     """Rank requested projects and return renderable report sections."""
     sections = []
     if "cpython" in projects:
-        spelling = (
-            SpellcheckReport.load(spellcheck_report)
-            if spellcheck_report is not None
-            else None
-        )
         sections.append(
             HtmlSection(
                 project="cpython",
@@ -600,9 +585,9 @@ def build_sections(
                         if cpython_transifex is None
                         else cpython_transifex
                     ),
-                    spelling,
+                    spellcheck,
                 ),
-                spellcheck_notice=spelling.notice if spelling is not None else None,
+                spellcheck_notice=spellcheck.notice if spellcheck is not None else None,
             )
         )
     if "packaging" in projects:
