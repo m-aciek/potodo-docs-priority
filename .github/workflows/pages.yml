@@ -111,10 +111,14 @@ jobs:
             stats/packaging.python.org_*
           sparse-checkout-cone-mode: false
 
-      - name: Download the Polish spellcheck report
+      - name: Download spellcheck logs
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           python -m potodo_docs_priority.fetch_spellcheck \
-            --output sources/spellcheck/pl.json
+            --language pl --output sources/spellcheck/pl.txt
+          python -m potodo_docs_priority.fetch_spellcheck \
+            --language es --output sources/spellcheck/es.txt
 
       - name: Build the site
         run: |

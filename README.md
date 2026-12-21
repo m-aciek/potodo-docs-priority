@@ -132,42 +132,27 @@ appears next to the other resource links.
 A missing report (HTTP 404) contributes no build diagnostics; other download
 failures stop the build.
 
-Polish CPython reports can also consume the public JSON report published by
-[the translation dashboard](https://translations.python.org/spellcheck-pl.json).
-The checker runs in `python/python-docs-pl`; the dashboard downloads its Actions
-artifact and publishes the report unchanged. This project needs no GitHub token:
+CPython reports can consume Pospell's text output. The downloader reads the job
+link from the dashboard's [build details](https://translations.python.org/build-details.html)
+and downloads its log with the GitHub CLI. Authenticate `gh` before downloading:
 
 ```sh
 python -m potodo_docs_priority.fetch_spellcheck \
-  --output spellcheck/pl.json
+  --language pl --output spellcheck/pl.txt
 potodo-docs-priority-html --language pl --output priorities/pl \
-  --spellcheck-report spellcheck/pl.json
+  --spellcheck-report spellcheck/pl.txt
 ```
 
-A complete report is used regardless of its repository, language, version, or
-revision metadata. Those fields do not decide whether individual findings match.
-A missing report (HTTP 404 or JSON `null`) leaves spelling readiness unknown;
-other download failures stop the build.
+The parser accepts `path.po:line:word` and the Spanish workflow's temporary
+paths followed by `/tmp/tmp…  ==  path.po` mappings. It matches the reported
+line and word against the current translation. For Spanish it also recreates
+the temporary PO layout used by the workflow. A match can reduce completion;
+unmatched findings are ignored. Logs cannot establish full catalog coverage or
+freshness, so unreported catalogs remain marked as not checked. Spelling,
+sphinx-lint, and Sphinx findings count each affected source entry once.
 
-Schema-v1 findings identify a PO path, `msgctxt`, `msgid`, `msgid_plural`, and a
-SHA-256 fingerprint of the checked translation. Each finding is matched to the
-current PO path, entry identity, and translation fingerprint independently. Only
-matches to current active translated entries reduce completion; unrelated or
-fixed entries are ignored without discarding the rest of the report. Findings
-from spelling, sphinx-lint, and Sphinx are combined before counting affected source
-words, so an entry is counted once. The Polish workflow prepares temporary PO files from POTs without literal
-blocks before running pospell. `source_sha256` identifies the checked temporary
-file, so its checksum can differ from the repository PO even when findings match.
-Earlier reports with a separate `checkout_sha256` are also supported. Changed catalogs are marked stale even if
-some findings still match; file freshness never prevents matching findings from
-reducing completion. Missing or unscanned catalogs have unknown spelling
-readiness. Reports show the check date, per-resource freshness, and a link to the
-[dashboard spelling log](https://translations.python.org/warnings-pospell-pl.txt).
-
-`potodo-docs-priority-pages --spellcheck-reports DIR` reads `DIR/pl.json` for the
-Polish CPython report. The Pages workflow downloads the public JSON during its
-normal build. The JSON format is documented in the
-[pospell documentation](https://git.afpy.org/maciek/pospell/src/branch/feat/json-reports/README.md).
+`potodo-docs-priority-pages --spellcheck-reports DIR` reads `DIR/pl.txt` and
+`DIR/es.txt`. The Pages workflow downloads both logs using its GitHub token.
 
 The output directory uses the CPython report as `index.html` and creates
 `packaging.html` and `sphinx.html` for the other selected projects. If CPython

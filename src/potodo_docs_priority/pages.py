@@ -101,9 +101,9 @@ def language_sections(
                 docs_version=docs_version,
                 cpython_transifex=language.transifex,
                 spellcheck_report=(
-                    spellcheck_reports / f"{language.code}.json"
+                    spellcheck_reports / f"{language.code}.txt"
                     if project == "cpython"
-                    and language.code == "pl"
+                    and language.code in {"pl", "es"}
                     and spellcheck_reports is not None
                     else None
                 ),
@@ -173,7 +173,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--sources", type=Path, default=Path("sources"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--spellcheck-reports", type=Path, help="directory containing pl.json"
+        "--spellcheck-reports", type=Path, help="directory containing language log files"
     )
     parser.add_argument(
         "--languages", nargs="+", help="optional subset of devguide codes"

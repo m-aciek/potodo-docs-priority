@@ -1,6 +1,3 @@
-import hashlib
-import json
-
 import polib
 import pytest
 
@@ -12,37 +9,11 @@ from potodo_docs_priority.html_report import (
     build_sections,
     render_html,
 )
-from potodo_docs_priority.spellcheck import (
-    SpellcheckReport,
-    entry_key,
-    translation_digest,
-)
+from potodo_docs_priority.spellcheck import SpellcheckReport, entry_key, parse_log
 
 
-def report_data(path, entries):
-    return {
-        "schema_version": 1,
-        "language": "pl",
-        "repository": "python/python-docs-pl",
-        "docs_version": "3.15",
-        "created_at": "2026-10-20T12:00:00+00:00",
-        "status": "complete",
-        "catalogs": {
-            path.name: {
-                "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                "findings": [
-                    {
-                        "msgctxt": entry.msgctxt,
-                        "msgid": entry.msgid,
-                        "msgid_plural": entry.msgid_plural,
-                        "msgstr_sha256": translation_digest(entry),
-                        "words": ["blont", "drugi"],
-                    }
-                    for entry in entries
-                ],
-            }
-        },
-    }
+def report_for(log):
+    return SpellcheckReport(parse_log(log))
 
 
 def test_spelling_counts_contextual_entries_once_across_all_checks(tmp_path):
@@ -51,90 +22,53 @@ def test_spelling_counts_contextual_entries_once_across_all_checks(tmp_path):
     catalog.extend(
         [
             polib.POEntry(
-                msgctxt="button", msgid="Three source words", msgstr="``blont"
+                msgctxt="button", msgid="Three source words", msgstr="blont"
             ),
             polib.POEntry(
                 msgctxt="title", msgid="Three source words", msgstr="Poprawny tekst"
             ),
             polib.POEntry(msgid="Fuzzy entry", msgstr="blont", flags=["fuzzy"]),
-            polib.POEntry(msgid="Untranslated entry", msgstr=""),
-            polib.POEntry(msgid="Obsolete entry", msgstr="blont", obsolete=True),
         ]
     )
     catalog.save(str(path))
-    report = SpellcheckReport(report_data(path, catalog))
+    entry = polib.pofile(str(path))[0]
+    report = report_for(f"locales/pl/LC_MESSAGES/guide.po:{entry.linenum + 1}:blont")
     spelling = report.catalog(path, path.name)
-    assert spelling.status == "checked"
-    assert spelling.entries == {entry_key(catalog[0]), entry_key(catalog[1])}
-    # One bad entry reported by both linters and the build still costs 3 words.
+    assert spelling.entries == {entry_key(entry)}
     result = lint_warnings.check_catalog(
         path,
-        spelling_entries=frozenset({entry_key(catalog[0])}),
+        spelling_entries=spelling.entries,
         build_messages=frozenset({"Three source words"}),
     )
-    assert result.incomplete_words == 6  # Both contexts have the same build msgid.
-    result = lint_warnings.check_catalog(
-        path, spelling_entries=frozenset({entry_key(catalog[0])})
-    )
+    assert result.incomplete_words == 6
+    result = lint_warnings.check_catalog(path, spelling_entries=spelling.entries)
     assert result.incomplete_words == 3
 
 
 def test_fixed_translation_and_changed_context_do_not_reuse_old_findings(tmp_path):
     path = tmp_path / "guide.po"
-    entry = polib.POEntry(msgctxt="title", msgid="Three source words", msgstr="blont")
-    po = polib.POFile()
-    po.append(entry)
-    po.save(str(path))
-    report = SpellcheckReport(report_data(path, [entry]))
-    entry.msgstr = "Poprawny tekst"
-    po.save(str(path))
-    assert report.catalog(path, path.name).entries == frozenset()
-    assert report.catalog(path, path.name).status == "stale"
-    entry.msgstr = "blont"
-    entry.msgctxt = "button"
-    po.save(str(path))
+    path.write_text('msgctxt "title"\nmsgid "Source words"\nmsgstr "blont"\n')
+    entry = polib.pofile(str(path))[0]
+    report = report_for(f"guide.po:{entry.linenum + 1}:blont")
+    path.write_text('msgctxt "title"\nmsgid "Source words"\nmsgstr "Poprawny"\n')
     assert not report.catalog(path, path.name).entries
+    assert report.catalog(path, path.name).status == "unverified"
 
 
 def test_layout_changes_keep_matching_findings_but_not_clean_coverage(tmp_path):
     path = tmp_path / "guide.po"
     path.write_text('msgid "Source words"\nmsgstr "blont"\n', encoding="utf-8")
     entry = polib.pofile(str(path))[0]
-    report = SpellcheckReport(report_data(path, [entry]))
+    report = report_for(f"guide.po:{entry.linenum + 1}:blont")
     path.write_text("# new comment\n" + path.read_text(), encoding="utf-8")
-    spelling = report.catalog(path, path.name)
-    assert spelling.entries == {entry_key(entry)}
-    assert spelling.status == "stale"
-
-
-@pytest.mark.parametrize("status", ["error", "unavailable"])
-def test_incomplete_reports_never_penalize_or_claim_clean_coverage(tmp_path, status):
-    path = tmp_path / "guide.po"
-    path.write_text('msgid "Source"\nmsgstr "blont"\n')
-    data = report_data(path, polib.pofile(str(path)))
-    data["status"] = status
-    report = SpellcheckReport(data)
     assert not report.catalog(path, path.name).entries
-    assert report.catalog(path, path.name).status == "not checked"
     assert "unknown" in report.notice
 
 
 def test_missing_report_and_unscanned_catalog_are_explicit(tmp_path):
-    report = SpellcheckReport.load(tmp_path / "missing.json")
+    report = SpellcheckReport.load(tmp_path / "missing.txt")
     assert "unknown" in report.notice
     assert report.catalog(tmp_path / "missing.po", "missing.po").status == "not checked"
-
-
-@pytest.mark.parametrize("field,value", [("schema_version", 2), ("status", "success")])
-def test_incompatible_reports_are_rejected(tmp_path, field, value):
-    path = tmp_path / "report.json"
-    path.write_text(
-        json.dumps(
-            {"schema_version": 1, "language": "pl", "status": "complete", field: value}
-        )
-    )
-    with pytest.raises(ValueError):
-        SpellcheckReport.load(path)
 
 
 def test_html_status_is_informational_and_does_not_hide_table():
@@ -144,14 +78,14 @@ def test_html_status_is_informational_and_does_not_hide_table():
         None,
         HtmlMetrics(25, completion=40),
         spellcheck_url="https://example.test/run?a=1&b=2",
-        spellcheck_status="stale, findings",
+        spellcheck_status="matched, findings",
     )
     section = HtmlSection(
         "cpython", "Docs", (item,), spellcheck_notice="Checked <today>"
     )
     html = render_html(section, "Priorities")
     assert "Checked &lt;today&gt;" in html
-    assert "spellcheck: stale, findings" in html
+    assert "spellcheck: matched, findings" in html
     assert 'href="https://example.test/run?a=1&amp;b=2"' in html
     assert '<table aria-label="Translation priorities">' in html
 
@@ -171,18 +105,15 @@ def test_html_builder_uses_external_spelling_findings_without_running_checker(
     po.extend(
         [
             polib.POEntry(msgid="Good one", msgstr="Poprawny tekst"),
-            polib.POEntry(msgid="Bad three words", msgstr="``blont"),
+            polib.POEntry(msgid="Bad three words", msgstr="blont"),
         ]
     )
     po.save(str(path))
-    data = report_data(path, [po[1]])
-    data.update(language="fr", docs_version="3.14", repository="old/repository")
-    # An older report's arbitrary link cannot influence the generated links.
-    data["run_url"] = "javascript:alert(1)"
-    data["catalogs"][path.name]["source_sha256"] = "old-checkout"
-    report = tmp_path / "spellcheck.json"
+    entry = polib.pofile(str(path))[1]
+    report = tmp_path / "spellcheck.txt"
+    url = "https://github.com/python/python-docs-pl/actions/runs/123/job/456"
     if available:
-        report.write_text(json.dumps(data))
+        report.write_text(f"# {url}\nguide.po:{entry.linenum + 1}:blont\n")
     stats = tmp_path / "stats/docs.python.org_2026-01-01"
     stats.mkdir(parents=True)
     (stats / "docs.python.org_2026-01-01.prefix-3.pages.json").write_text("[]")
@@ -200,49 +131,12 @@ def test_html_builder_uses_external_spelling_findings_without_running_checker(
         docs_version="3",
         spellcheck_report=report,
     )[0]
-    assert section.notice is None
-    assert ("2026-10-20" if available else "unknown") in section.spellcheck_notice
     assert len(section.items) == 1
     assert section.items[0].metrics.completion == 40
     assert section.items[0].spellcheck_status == (
-        "stale, findings" if available else "not checked"
+        "matched, findings" if available else "not checked"
     )
-    assert section.items[0].spellcheck_url == (
-        "https://translations.python.org/warnings-pospell-pl.txt" if available else None
-    )
-    rendered = render_html(section, "Priorities")
-    assert '<table aria-label="Translation priorities">' in rendered
-    assert (
-        'href="https://translations.python.org/warnings-pospell-pl.txt"' in rendered
-    ) == available
-    assert "javascript:" not in rendered
-
-
-def test_missing_file_checksum_never_claims_current_coverage(tmp_path):
-    path = tmp_path / "guide.po"
-    path.write_text('msgid "Source words"\nmsgstr "blont"\n')
-    entry = polib.pofile(str(path))[0]
-    data = report_data(path, [entry])
-    del data["catalogs"][path.name]["source_sha256"]
-    result = SpellcheckReport(data).catalog(path, path.name)
-    assert result.status == "stale"
-    assert result.entries == {entry_key(entry)}
-
-
-@pytest.mark.parametrize("current", [True, False])
-def test_legacy_checkout_checksum_takes_precedence(tmp_path, current):
-    path = tmp_path / "guide.po"
-    path.write_text('msgid "Source words"\nmsgstr "blont"\n')
-    entry = polib.pofile(str(path))[0]
-    data = report_data(path, [entry])
-    record = data["catalogs"][path.name]
-    record["checkout_sha256"] = record["source_sha256"] if current else "old-checkout"
-    # The scanned temporary PO may differ from the original checkout.
-    if current:
-        record["source_sha256"] = "temporary-scan"
-    result = SpellcheckReport(data).catalog(path, path.name)
-    assert result.status == ("checked" if current else "stale")
-    assert result.entries == {entry_key(entry)}
+    assert section.items[0].spellcheck_url == (url if available else None)
 
 
 def test_report_is_matched_entry_by_entry_despite_metadata_and_catalog_mismatch(
@@ -252,41 +146,19 @@ def test_report_is_matched_entry_by_entry_despite_metadata_and_catalog_mismatch(
     po = polib.POFile()
     po.extend(
         [
-            polib.POEntry(msgctxt="button", msgid="Three source words", msgstr="blont"),
-            polib.POEntry(
-                msgctxt="heading", msgid="Three source words", msgstr="Inny tekst"
-            ),
-            polib.POEntry(msgid="Fixed source words", msgstr="old typo"),
+            polib.POEntry(msgid="Three source words", msgstr="blont"),
+            polib.POEntry(msgid="Fixed source words", msgstr="Poprawny"),
         ]
     )
-    po.save(path)
-    reported = [
-        po[0],
-        po[2],
-        polib.POEntry(msgid="Removed source words", msgstr="old typo"),
-    ]
-    data = report_data(path, reported)
-    data.update(repository="other/repository", language="fr", docs_version="3.14")
-    po[2].msgstr = "Poprawny tekst"
-    po.save(path)
-    report = tmp_path / "report.json"
-    report.write_text(json.dumps(data))
-    spelling = SpellcheckReport.load(report).catalog(path, path.name)
-    assert spelling.status == "stale"
-    assert spelling.entries == {entry_key(po[0])}
+    po.save(str(path))
+    prepared = polib.pofile(str(path))
+    prepared = polib.pofile(str(prepared))
+    log = (
+        f"/tmp/tmpabc:{prepared[0].linenum + 1}:blont\n"
+        f"/tmp/tmpabc:{prepared[1].linenum + 1}:old\n"
+        "/tmp/tmpabc  ==  guide.po\n"
+    )
+    spelling = report_for(log).catalog(path, path.name)
+    assert spelling.entries == {entry_key(prepared[0])}
     result = lint_warnings.check_catalog(path, spelling_entries=spelling.entries)
     assert result.incomplete_words == 3
-
-
-def test_report_needs_no_repository_language_version_or_date_metadata(tmp_path):
-    path = tmp_path / "guide.po"
-    path.write_text('msgid "Source words"\nmsgstr "blont"\n')
-    entry = polib.pofile(str(path))[0]
-    data = report_data(path, [entry])
-    for field in ("repository", "language", "docs_version", "created_at"):
-        del data[field]
-    report = tmp_path / "report.json"
-    report.write_text(json.dumps(data))
-    loaded = SpellcheckReport.load(report)
-    assert loaded.catalog(path, path.name).entries == {entry_key(entry)}
-    assert "unknown date" in loaded.notice

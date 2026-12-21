@@ -37,7 +37,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--stats-snapshots", type=positive_int, default=30)
     parser.add_argument("--docs-version", default="3")
     parser.add_argument(
-        "--spellcheck-report", type=Path, help="CPython spelling report JSON"
+        "--spellcheck-report", type=Path, help="CPython Pospell text log"
     )
     parser.add_argument(
         "--plausible-stats", type=Path, default=Path("../plausible-stats")

@@ -1,24 +1,18 @@
-"""Read spelling findings produced by translation repositories."""
+"""Read Pospell's text output and match findings to local translations."""
 
 from __future__ import annotations
 
-import hashlib
-import json
+import re
 from dataclasses import dataclass
-from pathlib import Path
-from urllib.parse import quote
+from pathlib import Path, PurePosixPath
 
 import polib
 
 EntryKey = tuple[str | None, str, str]
-
-
-def warnings_url(language: str) -> str:
-    """Link to the spelling log published by the translation dashboard."""
-    code = language.replace("_", "-").lower()
-    return (
-        f"https://translations.python.org/warnings-pospell-{quote(code, safe='-')}.txt"
-    )
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\s+")
+FINDING = re.compile(r"([^\s:]+):([0-9]+):(\S+)")
+MAPPING = re.compile(r"(/tmp/tmp\S+)\s+==\s+(\S+\.po)")
 
 
 def entry_key(entry: polib.POEntry) -> EntryKey:
@@ -26,21 +20,47 @@ def entry_key(entry: polib.POEntry) -> EntryKey:
     return entry.msgctxt, entry.msgid, entry.msgid_plural
 
 
-def translation_digest(entry: polib.POEntry) -> str:
-    """Implement the schema-v1 translation fingerprint shared with the producer."""
-    value = {
-        "msgstr": entry.msgstr,
-        "msgstr_plural": {str(key): text for key, text in entry.msgstr_plural.items()},
-    }
-    encoded = json.dumps(
-        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-    )
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+@dataclass(frozen=True)
+class Finding:
+    line: int
+    word: str
+    temporary: bool = False
+
+
+def parse_log(log: str) -> dict[str, set[Finding]]:
+    """Parse ordinary PO paths and Spanish temporary paths mapped at the end."""
+    lines = [
+        TIMESTAMP.sub("", ANSI.sub("", line)).strip()
+        for line in log.splitlines()
+    ]
+    paths = {}
+    for line in lines:
+        if match := MAPPING.fullmatch(line):
+            paths[match[1]] = match[2]
+    findings: dict[str, set[Finding]] = {}
+    for line in lines:
+        if not (match := FINDING.fullmatch(line)):
+            continue
+        path, number, word = match.groups()
+        temporary = path in paths
+        if temporary:
+            path = paths[path]
+        elif not path.endswith(".po"):
+            continue
+        if "/LC_MESSAGES/" in path:
+            path = path.split("/LC_MESSAGES/", 1)[1]
+        resource = PurePosixPath(path)
+        if resource.is_absolute() or ".." in resource.parts or resource.suffix != ".po":
+            continue
+        findings.setdefault(resource.as_posix(), set()).add(
+            Finding(int(number), word, temporary)
+        )
+    return findings
 
 
 @dataclass(frozen=True)
 class CatalogSpelling:
-    """Verified findings and freshness for one local catalog."""
+    """Matched findings for one local catalog."""
 
     entries: frozenset[EntryKey] = frozenset()
     status: str = "not checked"
@@ -48,58 +68,60 @@ class CatalogSpelling:
 
 @dataclass(frozen=True)
 class SpellcheckReport:
-    """A complete or explicitly unavailable spelling report."""
-
-    data: dict
+    findings: dict[str, set[Finding]]
+    url: str | None = None
+    available: bool = True
 
     @classmethod
     def load(cls, path: Path) -> SpellcheckReport:
-        """Treat a missing artifact as unavailable, never as a clean check."""
+        """Read a downloaded job log, or mark the report unavailable."""
         if not path.is_file():
-            return cls({"status": "unavailable", "catalogs": {}})
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("schema_version") != 1:
-            raise ValueError(f"Unsupported spellcheck report schema in {path}")
-        if data.get("status") not in {"complete", "error"}:
-            raise ValueError(f"Invalid spellcheck report status in {path}")
-        return cls(data)
+            return cls({}, available=False)
+        log = path.read_text(encoding="utf-8-sig", errors="replace")
+        first = log.splitlines()[0] if log else ""
+        url = first[2:] if first.startswith("# https://github.com/") else None
+        return cls(parse_log(log), url)
 
     @property
     def notice(self) -> str:
-        """Explain scope and freshness without claiming unchecked entries are clean."""
-        if self.data["status"] != "complete":
-            return (
-                "Spellcheck unavailable or incomplete; spelling readiness is unknown."
-            )
-        created_at = self.data.get("created_at", "unknown date")
-        version = self.data.get("docs_version")
-        context = f" (documentation {version})" if version else ""
+        if not self.available:
+            return "Spellcheck unavailable; spelling readiness is unknown."
         return (
-            f"Spellcheck: {created_at}{context}. "
-            "Only findings matching the current translation affect completion. "
-            "Catalogs marked stale or not checked have unverified spelling readiness. "
-            "The check covers prose, excluding literal blocks."
+            "Spellcheck findings are matched by catalog, line and word. "
+            "Log locations may differ from the current translation, so coverage "
+            "and freshness are unknown."
         )
 
     def catalog(self, path: Path, resource: str) -> CatalogSpelling:
-        """Keep matching findings after unrelated edits, but mark coverage stale."""
-        if self.data["status"] != "complete":
+        """Match log locations only when the word is still in the translation."""
+        findings = self.findings.get(resource)
+        if not findings:
             return CatalogSpelling()
-        record = self.data["catalogs"].get(resource)
-        if record is None:
-            return CatalogSpelling()
-        current_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-        # Earlier reports recorded the checkout checksum separately. Native reports
-        # hash the checked PO, which may be a prepared temporary catalog.
-        checksum = record.get("checkout_sha256", record.get("source_sha256"))
-        status = "checked" if current_hash == checksum else "stale"
-        local_entries = {
-            entry_key(entry): translation_digest(entry)
-            for entry in polib.pofile(str(path)).translated_entries()
+        catalog = polib.pofile(str(path))
+        local = {entry_key(entry): entry for entry in catalog.translated_entries()}
+        positions = {
+            entry.linenum + 1: entry_key(entry) for entry in catalog.translated_entries()
         }
+        temporary_positions = {}
+        if any(finding.temporary for finding in findings):
+            # The Spanish workflow saves a polib copy after clearing multiline
+            # messages. Recreate its layout to interpret the temporary line numbers.
+            prepared = polib.pofile(str(path))
+            for entry in prepared:
+                if "\n" in entry.msgid:
+                    entry.msgstr = ""
+            prepared = polib.pofile(str(prepared))
+            temporary_positions = {
+                entry.linenum + 1: entry_key(entry)
+                for entry in prepared.translated_entries()
+            }
         matches = set()
-        for finding in record["findings"]:
-            key = finding["msgctxt"], finding["msgid"], finding["msgid_plural"]
-            if local_entries.get(key) == finding["msgstr_sha256"]:
+        for finding in findings:
+            locations = temporary_positions if finding.temporary else positions
+            key = locations.get(finding.line)
+            entry = local.get(key) if key is not None else None
+            if entry is not None and re.search(
+                rf"(?<!\w){re.escape(finding.word)}(?!\w)", entry.msgstr, re.IGNORECASE
+            ):
                 matches.add(key)
-        return CatalogSpelling(frozenset(matches), status)
+        return CatalogSpelling(frozenset(matches), "matched" if matches else "unverified")

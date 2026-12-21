@@ -38,7 +38,6 @@ from .priority import (
     resolve_translation_paths,
 )
 from .spellcheck import SpellcheckReport
-from .spellcheck import warnings_url as spellcheck_warnings_url
 
 if TYPE_CHECKING:
     from polib import POEntry
@@ -351,9 +350,8 @@ def _standard_items(
                     else None
                 ),
                 spellcheck_url=(
-                    spellcheck_warnings_url(language)
-                    if spellcheck is not None
-                    and spellcheck.data["status"] == "complete"
+                    spellcheck.url
+                    if spellcheck is not None and spellcheck.available
                     else None
                 ),
                 spellcheck_status=(
