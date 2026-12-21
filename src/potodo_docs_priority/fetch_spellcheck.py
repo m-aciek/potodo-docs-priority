@@ -41,11 +41,25 @@ def dashboard_details() -> str:
 @cache
 def fetch_report(language: str) -> SpellcheckReport:
     """Read the job log directly into memory for the requested language."""
-    url = spellcheck_log_url(dashboard_details(), language)
+    try:
+        page = dashboard_details()
+    except (OSError, UnicodeError) as error:
+        logging.warning("Spellcheck dashboard unavailable for %s: %s", language, error)
+        return SpellcheckReport({}, available=False)
+    url = spellcheck_log_url(page, language)
     if not url or not (job := JOB_URL.fullmatch(url)):
         logging.warning("No spellcheck job link available for %s", language)
         return SpellcheckReport({}, available=False)
-    log = subprocess.check_output(
-        ["gh", "api", f"repos/{job[1]}/actions/jobs/{job[2]}/logs"]
-    ).decode("utf-8-sig", errors="replace")
+    try:
+        log = subprocess.check_output(
+            [
+                "gh",
+                "api",
+                "--allow-escape-sequences",
+                f"repos/{job[1]}/actions/jobs/{job[2]}/logs",
+            ]
+        ).decode("utf-8-sig", errors="replace")
+    except (OSError, subprocess.CalledProcessError) as error:
+        logging.warning("Spellcheck log unavailable for %s: %s", language, error)
+        return SpellcheckReport({}, url, available=False)
     return SpellcheckReport(parse_log(log), url)
