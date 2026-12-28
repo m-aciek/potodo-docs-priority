@@ -1,0 +1,33 @@
+name: Weekly Polish chapter
+
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+    inputs:
+      send:
+        description: Send the message to Discord
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out priority utility
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Preview the weekly chapter
+        if: github.event_name == 'workflow_dispatch' && !inputs.send
+        run: python3 src/potodo_docs_priority/weekly.py
+
+      - name: Send the weekly chapter to Discord
+        if: github.event_name == 'schedule' || inputs.send
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: python3 src/potodo_docs_priority/weekly.py --send

@@ -14,6 +14,7 @@ from .html_cli import write_pages
 from .html_report import HtmlSection, build_sections
 from .languages import Language, get_languages, locale_directory
 from .priority import normalize_language
+from .weekly import write_weekly_selection
 
 
 def release_branches() -> tuple[str, ...]:
@@ -216,6 +217,8 @@ def main() -> None:
             args.output / language.code, sections, title, language_index="../index.html"
         ):
             print(path)
+        if language.code == "pl":
+            write_weekly_selection(args.output / language.code, sections)
         reports.append((language, sections))
     print(write_language_index(args.output, reports, args.title))
 
