@@ -199,6 +199,22 @@ potodo-docs-priority-pages --devguide ../devguide --sources sources \\
 After pushing the project to GitHub, select **GitHub Actions** as the Pages
 build and deployment source in the repository settings.
 
+## Weekly Polish chapter on Discord
+
+The Pages build publishes `pl/weekly.json` with the first unfinished CPython
+resource in the Polish report's default priority order. The **Weekly Polish
+chapter** workflow announces it every Monday at 08:00 UTC using the latest
+published report. If no resource is available or the report cannot be read,
+the workflow fails without sending a message.
+
+Create a Discord channel webhook and save its URL as the repository Actions
+secret `DISCORD_WEBHOOK_URL` under **Settings → Secrets and variables → Actions**.
+The workflow can also be run manually. Its default mode previews the message
+in the job log. Select **Send the message to Discord** to send it.
+
+To preview the currently published selection locally, run
+`python3 src/potodo_docs_priority/weekly.py`.
+
 ## Development
 
 ```sh
